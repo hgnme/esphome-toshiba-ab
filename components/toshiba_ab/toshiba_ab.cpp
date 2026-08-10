@@ -2682,7 +2682,18 @@ void ToshibaAbClimate::loop() {
 
       ESP_LOGD(TAG, "Write raw frame: %s", payload.c_str());
       this->remember_tx_frame_for_echo_(raw_frame.data(), raw_frame.size(), false);
+#ifdef USE_ESP8266
+      // HW-UART TX bodge: when the hardware-UART RX path is active, UART0 is already
+      // begun+swapped, so its TX pin is GPIO15. Transmit there (crystal-timed) instead
+      // of the software-serial parent on GPIO10, which WiFi jitter corrupts ~10%/byte.
+      if (this->hw_uart_rx_enabled_) {
+        s_bus_serial.write(raw_frame.data(), raw_frame.size());
+      } else {
+        this->write_array(raw_frame.data(), raw_frame.size());
+      }
+#else
       this->write_array(raw_frame.data(), raw_frame.size());
+#endif
 
       if (this->raw_write_queue_.empty() && this->write_queue_.empty()) {
         ESP_LOGV(TAG, "All frames written");
@@ -2745,13 +2756,29 @@ void ToshibaAbClimate::loop() {
           std::memcpy(&tu2c_frame[2], frame.raw, raw_size);
           tu2c_frame[2 + raw_size] = 0xA0;
           log_tx_bytes(tu2c_frame, raw_size + 3);
+#ifdef USE_ESP8266
+          if (this->hw_uart_rx_enabled_) {
+            s_bus_serial.write(tu2c_frame, raw_size + 3);
+          } else {
+            this->write_array(tu2c_frame, raw_size + 3);
+          }
+#else
           this->write_array(tu2c_frame, raw_size + 3);
+#endif
         } else {
           ESP_LOGW(TAG, "TU2C frame too large to send (size=%u)", static_cast<unsigned>(raw_size));
         }
       } else {
         log_tx_bytes(frame.raw, frame.size());
+#ifdef USE_ESP8266
+        if (this->hw_uart_rx_enabled_) {
+          s_bus_serial.write(frame.raw, frame.size());
+        } else {
+          this->write_array(frame.raw, frame.size());
+        }
+#else
         this->write_array(frame.raw, frame.size());
+#endif
       }
 
       if (this->write_queue_.empty()) {
